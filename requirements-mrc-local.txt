@@ -1,0 +1,9 @@
+# Install the CUDA 12.9 PaddlePaddle wheel before these dependencies.
+paddlenlp==2.8.1
+aistudio-sdk==0.2.6
+huggingface-hub==0.23.5
+datasets==2.19.2
+numpy==1.26.4
+pyarrow==16.1.0
+onnx==1.16.2
+paddle2onnx==1.3.1

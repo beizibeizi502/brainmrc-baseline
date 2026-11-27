@@ -1,0 +1,135 @@
+--- a/competitions/mrc_utils.py
++++ b/competitions/mrc_utils.py
+@@ -16,7 +16,6 @@
+ from paddlenlp.data import Stack, Dict, Pad
+ from trustai.interpretation import get_word_offset
+ from paddle import tensor
+-from paddle.fluid import layers
+ 
+ class DuReader(DatasetBuilder):
+     def _read(self, filename):
+@@ -460,7 +459,8 @@
+         questions,
+         contexts,
+         stride=doc_stride,
+-        max_seq_len=max_seq_length,
++        max_length=max_seq_length,
++        truncation='only_second',
+         return_dict=False)
+ 
+     # Let's label those examples!
+@@ -526,7 +526,8 @@
+         questions,
+         contexts,
+         stride=doc_stride,
+-        max_seq_len=max_seq_length,
++        max_length=max_seq_length,
++        truncation='only_second',
+         return_dict=False)
+ 
+     # For validation, there is no need to compute start and end positions
+@@ -570,14 +571,14 @@
+                             doc_stride=doc_stride,
+                             tokenizer=tokenizer)
+ 
+-    train_ds.map(train_trans_func, batched=True, num_workers=4)
++    train_ds.map(train_trans_func, batched=True, num_workers=0)
+ 
+     dev_trans_func = partial(prepare_validation_features, 
+                             max_seq_length=max_seq_length, 
+                             doc_stride=doc_stride,
+                             tokenizer=tokenizer)
+                             
+-    dev_ds.map(dev_trans_func, batched=True, num_workers=4)
++    dev_ds.map(dev_trans_func, batched=True, num_workers=0)
+ 
+     # 定义BatchSampler
+     train_batch_sampler = paddle.io.DistributedBatchSampler(
+@@ -701,7 +702,7 @@
+     q = tensor.transpose(x=q, perm=[0, 2, 1, 3])
+     k = tensor.reshape(x=key_feature[0], shape=[0, 0, num_heads, head_dim])
+     k = tensor.transpose(x=k, perm=[0, 2, 1, 3])
+-    attention = layers.matmul(x=q, y=k, transpose_y=True, alpha=head_dim**-0.5)
++    attention = paddle.matmul(q, k, transpose_y=True) * head_dim**-0.5
+     
+     attention = attention.sum(1)[:, 0]
+     probas_start = paddle.nn.functional.softmax(logits[0], axis=1)  # get probabilities.
+--- a/trustai/interpretation/token_level/common/predict_functions.py
++++ b/trustai/interpretation/token_level/common/predict_functions.py
+@@ -16,7 +16,6 @@
+ import numpy as np
+ import paddle
+ from paddle import tensor
+-from paddle.fluid import layers
+ 
+ 
+ def attention_predict_fn_on_paddlenlp(inputs,
+@@ -61,7 +60,7 @@
+     q = tensor.transpose(x=q, perm=[0, 2, 1, 3])
+     k = tensor.reshape(x=key_feature[0], shape=[0, 0, num_heads, head_dim])
+     k = tensor.transpose(x=k, perm=[0, 2, 1, 3])
+-    attention = layers.matmul(x=q, y=k, transpose_y=True, alpha=head_dim**-0.5)
++    attention = paddle.matmul(q, k, transpose_y=True) * head_dim**-0.5
+ 
+     attention = attention.sum(1)[:, 0]
+ 
+@@ -128,11 +127,11 @@
+     probas = paddle.nn.functional.softmax(logits, axis=2)  # get probabilities.
+     preds = paddle.argmax(probas, axis=2)  # get predictions.
+     mask_num = masked_positions.sum(axis=1).tolist()
+-    logits = paddle.gather_nd(logits, layers.where(masked_positions))
++    logits = paddle.gather_nd(logits, paddle.nonzero(masked_positions))
+     logits = logits.split(num_or_sections=mask_num)
+-    probas = paddle.gather_nd(probas, layers.where(masked_positions))
++    probas = paddle.gather_nd(probas, paddle.nonzero(masked_positions))
+     probas = probas.split(num_or_sections=mask_num)
+-    preds = paddle.gather_nd(preds, layers.where(masked_positions))
++    preds = paddle.gather_nd(preds, paddle.nonzero(masked_positions))
+     preds = preds.split(num_or_sections=mask_num)
+ 
+     if label is None:
+@@ -203,7 +202,7 @@
+     q = tensor.transpose(x=q, perm=[0, 2, 1, 3])
+     k = tensor.reshape(x=key_feature[0], shape=[0, 0, num_heads, head_dim])
+     k = tensor.transpose(x=k, perm=[0, 2, 1, 3])
+-    attention = layers.matmul(x=q, y=k, transpose_y=True, alpha=head_dim**-0.5)
++    attention = paddle.matmul(q, k, transpose_y=True) * head_dim**-0.5
+ 
+     attention = attention.sum(1)
+     mask_sum_attention = (attention * masked_positions.unsqueeze(2)).sum(axis=1)
+@@ -212,9 +211,9 @@
+     probas = paddle.nn.functional.softmax(logits, axis=2)  # get probabilities.
+     preds = paddle.argmax(probas, axis=2)  # get predictions.
+     mask_num = mask_num.squeeze().tolist()
+-    probas = paddle.gather_nd(probas, layers.where(masked_positions))
++    probas = paddle.gather_nd(probas, paddle.nonzero(masked_positions))
+     probas = probas.split(num_or_sections=mask_num)
+-    preds = paddle.gather_nd(preds, layers.where(masked_positions))
++    preds = paddle.gather_nd(preds, paddle.nonzero(masked_positions))
+     preds = preds.split(num_or_sections=mask_num)
+ 
+     return attention.numpy(), preds, probas
+@@ -233,9 +232,9 @@
+     probas = paddle.nn.functional.softmax(logits, axis=2)  # get probabilities.
+     preds = paddle.argmax(probas, axis=2)  # get predictions.
+     mask_num = mask_num.squeeze().tolist()
+-    probas = paddle.gather_nd(probas, layers.where(masked_positions))
++    probas = paddle.gather_nd(probas, paddle.nonzero(masked_positions))
+     probas = probas.split(num_or_sections=mask_num)
+-    preds = paddle.gather_nd(preds, layers.where(masked_positions))
++    preds = paddle.gather_nd(preds, paddle.nonzero(masked_positions))
+     preds = preds.split(num_or_sections=mask_num)
+ 
+     return preds, probas
+\ No newline at end of file
+--- a/trustai/interpretation/token_level/data_processor/visualizer.py
++++ b/trustai/interpretation/token_level/data_processor/visualizer.py
+@@ -13,7 +13,7 @@
+ # limitations under the License.
+ """visualization function"""
+ 
+-from IPython.core.display import display, HTML
++from IPython.display import display, HTML
+ 
+ import numpy as np
+ 
